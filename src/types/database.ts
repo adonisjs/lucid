@@ -535,13 +535,14 @@ type Mysql2Connection = MysqlConnection &
     jsonStrings?: boolean
     gracefulEnd?: boolean
     ssl?:
+      | false
       | string
       | {
           pfx?: string | Buffer | Array<string | Buffer | PxfObject>
           key?: Mysql2Certificate
           passphrase?: string
           cert?: Mysql2Certificate
-          ca?: Mysql2Certificate
+          ca?: SecureContextOptions['ca']
           crl?: Mysql2Certificate
           ciphers?: string
           ecdhCurve?: string
@@ -559,6 +560,7 @@ export type MysqlConfig = { version?: string } & (
       MysqlConnection & {
         localInfile?: boolean
         ssl?:
+          | false
           | string
           | (Pick<SecureContextOptions, 'ca' | 'cert' | 'key' | 'passphrase' | 'ciphers'> & {
               rejectUnauthorized?: boolean

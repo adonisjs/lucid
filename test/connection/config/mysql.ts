@@ -64,7 +64,7 @@ export type Checks = [
   >,
   AssertUnchanged<
     Changes<
-      Exclude<Settings['ssl'], string | undefined>,
+      Exclude<Settings['ssl'], false | string | undefined>,
       Pick<ReviewedContext, 'ca' | 'cert' | 'key' | 'passphrase' | 'ciphers'> & {
         rejectUnauthorized?: boolean
       }

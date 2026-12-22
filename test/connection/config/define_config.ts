@@ -24,6 +24,12 @@ defineConfig({
   connection: 'primary',
   connections: {
     legacy,
+    mysqlWithoutTls: { client: 'mysql', connection: { ssl: false } },
+    mysql2WithoutTls: { client: 'mysql2', connection: { ssl: false } },
+    conditionalTls: {
+      client: 'mysql2',
+      connection: { ssl: process.env.DB_SSL === 'true' && { ca: ['cert', Buffer.alloc(0)] } },
+    },
     primary: {
       client: 'mysql2',
       connection: {

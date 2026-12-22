@@ -115,6 +115,11 @@ type Overrides =
 export type Checks = [
   AssertUnchanged<Changes<ConnectionOptions, Reviewed>>,
   AssertUnchanged<Changes<Exclude<ConnectionOptions['ssl'], string | undefined>, ReviewedSsl>>,
-  AssertUnchanged<Changes<Exclude<Settings['ssl'], string | undefined>, ReviewedSsl>>,
+  AssertUnchanged<
+    Changes<
+      Exclude<Settings['ssl'], false | string | undefined>,
+      Omit<ReviewedSsl, 'ca'> & { ca?: string | Buffer | Array<string | Buffer> }
+    >
+  >,
   AssertUnchanged<Changes<Omit<Settings, Overrides>, Omit<Reviewed, Excluded | Overrides>>>,
 ]
