@@ -42,6 +42,7 @@ export class TransactionClient extends EventEmitter implements TransactionClient
   mode: 'dual' = 'dual'
 
   private hooks = new Hooks<any>()
+  private parentHooks?: Hooks<any>
 
   constructor(
     public knexClient: Knex.Transaction,
@@ -272,6 +273,7 @@ export class TransactionClient extends EventEmitter implements TransactionClient
       this.debug,
       this.emitter
     )
+    transaction.parentHooks = this.hooks
 
     /**
      * Self managed transaction
@@ -334,6 +336,16 @@ export class TransactionClient extends EventEmitter implements TransactionClient
     } catch (error) {
       this.removeAllListeners()
       throw error
+    }
+
+    /**
+     * Releasing a savepoint leaves both outcomes possible. Pass both
+     * sets of hooks to the parent in registration order.
+     */
+    if (this.parentHooks) {
+      this.parentHooks.merge(this.hooks)
+      this.hooks.clear()
+      return
     }
 
     try {
