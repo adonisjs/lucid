@@ -33,7 +33,9 @@ test.group('Connection | driver settings', () => {
       assert.equal(connection.readPool!['max'], 1)
       assert.equal(connection.readPool!['destroyTimeoutMillis'], 3000)
     })
+  }
 
+  if (config.client === 'mysql2' && process.env.DB === 'mysql_legacy') {
     test('pass a typeCast callback to mysql', async ({ assert, cleanup }) => {
       const connection = new Connection(
         'legacy',
