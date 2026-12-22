@@ -19,6 +19,7 @@ import {
   type IsolationLevels,
   type ConnectionConfig,
   type QueryClientContract,
+  type TransactionClientContract,
 } from '../../src/types/database.js'
 import {
   setup,
@@ -264,84 +265,222 @@ test.group('Transaction | query', (group) => {
     )
   })
 
-  test('run nested hooks sequentially on outer {event}')
-    .with([{ event: 'commit' }, { event: 'rollback' }] as const)
-    .run(async ({ assert }, { event }) => {
-      const db = getDb()
-      const stack: string[] = []
-      await db.transaction(async (outer) => {
-        outer.after(event, () => {
-          stack.push('A')
-        })
-        await outer.transaction(async (inner) => {
-          inner.after(event, async () => {
-            await Promise.resolve()
-            stack.push('B')
-          })
-          inner.after(event, () => {
-            stack.push('C')
-          })
-        })
-        outer.after(event, () => {
-          stack.push('D')
-        })
+  function recordHooks(trx: TransactionClientContract, name: string, calls: string[]) {
+    trx.after('commit', () => {
+      calls.push(`${name} commit`)
+    })
+    trx.after('rollback', () => {
+      calls.push(`${name} rollback`)
+    })
+  }
 
-        assert.deepEqual(stack, [])
-        await outer[event]()
-      })
-      assert.deepEqual(stack, ['A', 'B', 'C', 'D'])
+  test('run the rollback hook of a committed child on outer rollback', async ({ assert }) => {
+    const calls: string[] = []
+    const outer = await getDb().transaction()
+    const inner = await outer.transaction()
+    recordHooks(inner, 'inner', calls)
+
+    await inner.commit()
+    assert.deepEqual(calls, [])
+
+    await outer.rollback()
+    assert.deepEqual(calls, ['inner rollback'])
+  })
+
+  test('skip the hooks of a rolled back child on outer commit', async ({ assert }) => {
+    const calls: string[] = []
+    const outer = await getDb().transaction()
+    const inner = await outer.transaction()
+    recordHooks(inner, 'inner', calls)
+
+    await inner.rollback()
+    assert.deepEqual(calls, ['inner rollback'])
+
+    await outer.commit()
+    assert.deepEqual(calls, ['inner rollback'])
+  })
+
+  test('wait for the outer commit before running the inner commit hook', async ({ assert }) => {
+    const calls: string[] = []
+    const outer = await getDb().transaction()
+    const inner = await outer.transaction()
+    recordHooks(inner, 'inner', calls)
+
+    await inner.commit()
+    assert.deepEqual(calls, [])
+
+    await outer.commit()
+    assert.deepEqual(calls, ['inner commit'])
+  })
+
+  test('run the inner rollback hook once before the outer rollback', async ({ assert }) => {
+    const calls: string[] = []
+    const outer = await getDb().transaction()
+    const inner = await outer.transaction()
+    recordHooks(inner, 'inner', calls)
+
+    await inner.rollback()
+    assert.deepEqual(calls, ['inner rollback'])
+
+    await outer.rollback()
+    assert.deepEqual(calls, ['inner rollback'])
+  })
+
+  test('run nested hooks sequentially on outer commit', async ({ assert }) => {
+    const calls: string[] = []
+    const outer = await getDb().transaction()
+    outer.after('commit', () => {
+      calls.push('A')
     })
 
-  test('defer hooks through multiple savepoints until outer {event}')
-    .with([{ event: 'commit' }, { event: 'rollback' }] as const)
-    .run(async ({ assert }, { event }) => {
-      const db = getDb()
-      const stack: string[] = []
-      await db.transaction(async (outer) => {
-        const middle = await outer.transaction()
-        const inner = await middle.transaction()
-
-        inner.after('commit', () => {
-          stack.push('commit')
-        })
-        inner.after('rollback', () => {
-          stack.push('rollback')
-        })
-
-        await inner.commit()
-        assert.deepEqual(stack, [])
-        await middle.commit()
-        assert.deepEqual(stack, [])
-        await outer[event]()
+    await outer.transaction(async (inner) => {
+      inner.after('commit', async () => {
+        await Promise.resolve()
+        calls.push('B')
       })
-
-      assert.deepEqual(stack, [event])
+      inner.after('commit', () => {
+        calls.push('C')
+      })
+    })
+    outer.after('commit', () => {
+      calls.push('D')
     })
 
-  test('run inherited rollback hooks and pass no hooks up after a savepoint rollback', async ({
-    assert,
-  }) => {
-    const db = getDb()
-    const stack: string[] = []
+    assert.deepEqual(calls, [])
+    await outer.commit()
+    assert.deepEqual(calls, ['A', 'B', 'C', 'D'])
+  })
 
-    await db.transaction(async (outer) => {
-      const middle = await outer.transaction()
-      middle.after('rollback', () => {
-        stack.push('middle')
-      })
-      await middle.transaction(async (inner) => {
-        inner.after('commit', () => {
-          stack.push('commit')
-        })
-        inner.after('rollback', () => {
-          stack.push('inner')
-        })
-      })
-      await middle.rollback()
-      assert.deepEqual(stack, ['middle', 'inner'])
+  test('run nested hooks sequentially on outer rollback', async ({ assert }) => {
+    const calls: string[] = []
+    const outer = await getDb().transaction()
+    outer.after('rollback', () => {
+      calls.push('A')
     })
 
-    assert.deepEqual(stack, ['middle', 'inner'])
+    await outer.transaction(async (inner) => {
+      inner.after('rollback', async () => {
+        await Promise.resolve()
+        calls.push('B')
+      })
+      inner.after('rollback', () => {
+        calls.push('C')
+      })
+    })
+    outer.after('rollback', () => {
+      calls.push('D')
+    })
+
+    assert.deepEqual(calls, [])
+    await outer.rollback()
+    assert.deepEqual(calls, ['A', 'B', 'C', 'D'])
+  })
+
+  test('run commit hooks from both nested branches on root commit', async ({ assert }) => {
+    const calls: string[] = []
+    const root = await getDb().transaction()
+
+    const left = await root.transaction()
+    recordHooks(left, 'left', calls)
+    const leftChild = await left.transaction()
+    recordHooks(leftChild, 'left child', calls)
+    await leftChild.commit()
+    assert.deepEqual(calls, [])
+    await left.commit()
+    assert.deepEqual(calls, [])
+
+    const right = await root.transaction()
+    recordHooks(right, 'right', calls)
+    const rightChild = await right.transaction()
+    recordHooks(rightChild, 'right child', calls)
+    await rightChild.commit()
+    assert.deepEqual(calls, [])
+    await right.commit()
+    assert.deepEqual(calls, [])
+
+    await root.commit()
+    assert.deepEqual(calls, [
+      'left commit',
+      'left child commit',
+      'right commit',
+      'right child commit',
+    ])
+  })
+
+  test('run rollback hooks from both nested branches on root rollback', async ({ assert }) => {
+    const calls: string[] = []
+    const root = await getDb().transaction()
+
+    const left = await root.transaction()
+    recordHooks(left, 'left', calls)
+    const leftChild = await left.transaction()
+    recordHooks(leftChild, 'left child', calls)
+    await leftChild.commit()
+    assert.deepEqual(calls, [])
+    await left.commit()
+    assert.deepEqual(calls, [])
+
+    const right = await root.transaction()
+    recordHooks(right, 'right', calls)
+    const rightChild = await right.transaction()
+    recordHooks(rightChild, 'right child', calls)
+    await rightChild.commit()
+    assert.deepEqual(calls, [])
+    await right.commit()
+    assert.deepEqual(calls, [])
+
+    await root.rollback()
+    assert.deepEqual(calls, [
+      'left rollback',
+      'left child rollback',
+      'right rollback',
+      'right child rollback',
+    ])
+  })
+
+  test('exclude a rolled back branch from root commit', async ({ assert }) => {
+    const calls: string[] = []
+    const root = await getDb().transaction()
+    const left = await root.transaction()
+    recordHooks(left, 'left', calls)
+    const child = await left.transaction()
+    recordHooks(child, 'child', calls)
+    await child.commit()
+    assert.deepEqual(calls, [])
+
+    await left.rollback()
+    assert.deepEqual(calls, ['left rollback', 'child rollback'])
+
+    const right = await root.transaction()
+    recordHooks(right, 'right', calls)
+    await right.commit()
+    assert.deepEqual(calls, ['left rollback', 'child rollback'])
+
+    await root.commit()
+    assert.deepEqual(calls, ['left rollback', 'child rollback', 'right commit'])
+  })
+
+  test('exclude a rolled back branch from root rollback', async ({ assert }) => {
+    const calls: string[] = []
+    const root = await getDb().transaction()
+
+    const right = await root.transaction()
+    recordHooks(right, 'right', calls)
+    await right.commit()
+    assert.deepEqual(calls, [])
+
+    const left = await root.transaction()
+    recordHooks(left, 'left', calls)
+    const child = await left.transaction()
+    recordHooks(child, 'child', calls)
+    await child.commit()
+    assert.deepEqual(calls, [])
+
+    await left.rollback()
+    assert.deepEqual(calls, ['left rollback', 'child rollback'])
+
+    await root.rollback()
+    assert.deepEqual(calls, ['left rollback', 'child rollback', 'right rollback'])
   })
 
   test('execute after commit hook', async ({ assert }) => {
