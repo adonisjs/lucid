@@ -195,7 +195,7 @@ export function getDbManagementConfig(): ConnectionConfig {
 /**
  * Returns an instance of knex for testing
  */
-export function getKnex(config: Knex.Config): Knex {
+export function getKnex(config: Knex.Config | ConnectionConfig): Knex {
   return knex(
     Object.assign(
       {},
@@ -204,7 +204,7 @@ export function getKnex(config: Knex.Config): Knex {
         client: config.client === 'libsql' ? (LibSQLClient as any) : config.client,
       },
       { debug: false }
-    )
+    ) as Knex.Config
   )
 }
 

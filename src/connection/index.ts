@@ -169,7 +169,7 @@ export class Connection extends EventEmitter implements ConnectionContract {
         }
       }
 
-      return this.config
+      return this.config as Knex.Config
     }
 
     const { replicas, ...config } = this.config
@@ -200,7 +200,7 @@ export class Connection extends EventEmitter implements ConnectionContract {
    */
   private getReadConfig(): Knex.Config {
     if (!this.config.replicas) {
-      return this.config
+      return this.config as Knex.Config
     }
 
     const { replicas, ...config } = this.config

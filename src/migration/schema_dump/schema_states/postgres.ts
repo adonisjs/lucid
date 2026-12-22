@@ -28,7 +28,7 @@ export class PgSchemaState extends BaseSchemaState {
    * Convert a Lucid PostgreSQL connection config into the shape expected by
    * the PostgreSQL CLI tools.
    */
-  #normalizeCliConnection() {
+  async #normalizeCliConnection() {
     const connection = this.connectionConfig.connection as PostgreConfig['connection']
 
     if (!connection) {
@@ -46,7 +46,10 @@ export class PgSchemaState extends BaseSchemaState {
       host: connection.host,
       port: String(connection.port),
       user: connection.user,
-      password: connection.password ?? '',
+      password:
+        typeof connection.password === 'function'
+          ? await connection.password()
+          : (connection.password ?? ''),
       database: connection.database,
     }
   }
@@ -71,7 +74,7 @@ export class PgSchemaState extends BaseSchemaState {
    * Dump the structural schema using `pg_dump`.
    */
   protected async dumpSchema(path: string) {
-    const connection = this.#normalizeCliConnection()
+    const connection = await this.#normalizeCliConnection()
     const args = [
       '--schema-only',
       /**
@@ -113,7 +116,7 @@ export class PgSchemaState extends BaseSchemaState {
    * state needed by future migration inserts.
    */
   protected async dumpMigrationMetadata() {
-    const connection = this.#normalizeCliConnection()
+    const connection = await this.#normalizeCliConnection()
     const statements: string[] = []
 
     for (let tableName of [this.schemaTableName, this.schemaVersionsTableName]) {
@@ -160,7 +163,7 @@ export class PgSchemaState extends BaseSchemaState {
    * Load the schema dump using `psql`.
    */
   async load(path: string) {
-    const connection = this.#normalizeCliConnection()
+    const connection = await this.#normalizeCliConnection()
 
     /**
      * PostgreSQL schema dumps contain psql-specific commands emitted by
