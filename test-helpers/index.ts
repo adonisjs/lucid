@@ -97,6 +97,8 @@ export function getConfigForDb(db: string): ConnectionConfig {
           database: process.env.MYSQL_DATABASE as string,
           user: process.env.MYSQL_USER as string,
           password: process.env.MYSQL_PASSWORD as string,
+          // The local MySQL 8 test service uses caching_sha2_password without TLS.
+          allowPublicKeyRetrieval: true,
         },
         debug: !!process.env.DEBUG,
         useNullAsDefault: true,
@@ -195,7 +197,7 @@ export function getDbManagementConfig(): ConnectionConfig {
 /**
  * Returns an instance of knex for testing
  */
-export function getKnex(config: Knex.Config): Knex {
+export function getKnex(config: Knex.Config | ConnectionConfig): Knex {
   return knex(
     Object.assign(
       {},
@@ -204,7 +206,7 @@ export function getKnex(config: Knex.Config): Knex {
         client: config.client === 'libsql' ? (LibSQLClient as any) : config.client,
       },
       { debug: false }
-    )
+    ) as Knex.Config
   )
 }
 

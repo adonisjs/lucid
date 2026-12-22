@@ -10,7 +10,10 @@
 import type { Knex } from 'knex'
 import type { Pool } from 'tarn'
 import type { EventEmitter } from 'node:events'
-import type { ConnectionOptions } from 'node:tls'
+import type { Socket } from 'node:net'
+import type { Duplex, Readable } from 'node:stream'
+import type { KeyLike, RsaPublicKey } from 'node:crypto'
+import type { PxfObject, SecureContextOptions } from 'node:tls'
 import type { Emitter } from '@adonisjs/core/events'
 import { type LucidModel, type ModelQueryBuilderContract } from './model.js'
 import {
@@ -375,18 +378,6 @@ export interface TransactionClientContract extends QueryClientContract, EventEmi
 }
 
 /**
- * Connection node used by majority of database
- * clients
- */
-type SharedConnectionNode = {
-  host?: string
-  user?: string
-  password?: string
-  database?: string
-  port?: number
-}
-
-/**
  * Migrations config
  */
 export type MigratorConfig = {
@@ -419,226 +410,313 @@ export type SharedConfigNode = {
     Pick<OrmSchemaGeneratorConfig, 'enabled' | 'outputPath' | 'rulesPaths' | 'excludeTables'>
   >
   wipe?: { ignoreTables?: string[] }
-  pool?: {
+  pool?: Pick<
+    Knex.PoolConfig,
+    | 'min'
+    | 'max'
+    | 'acquireTimeoutMillis'
+    | 'createTimeoutMillis'
+    | 'destroyTimeoutMillis'
+    | 'idleTimeoutMillis'
+    | 'createRetryIntervalMillis'
+    | 'reapIntervalMillis'
+    | 'log'
+    | 'validate'
+    | 'propagateCreateError'
+    | 'maxConnectionLifetimeMillis'
+    | 'maxConnectionLifetimeJitterMillis'
+  > & {
     afterCreate?: (conn: any, done: any) => void
-    min?: number
-    max?: number
-    acquireTimeoutMillis?: number
-    createTimeoutMillis?: number
-    idleTimeoutMillis?: number
-    createRetryIntervalMillis?: number
-    reapIntervalMillis?: number
-    log?: (msg: string) => any
-    validate?: (resource: any) => boolean
-    propagateCreateError?: boolean
   }
 }
 
 /**
- * The Sqlite specific config options are taken directly from the
- * driver. https://github.com/mapbox/node-sqlite3/wiki/API#new-sqlite3databasefilename-mode-callback
- *
- * Knex forwards all config options to the driver directly. So feel
- * free to define them (let us know, in case any options are missing)
+ * Lucid merges each replica with the main connection before the adapter
+ * resolves its settings. The two pools can override the same pool options.
  */
-export type SqliteConfig = SharedConfigNode & {
-  client: 'sqlite' | 'sqlite3' | 'better-sqlite3'
-  connection: {
-    filename: string
-    flags?: string[]
-    debug?: boolean
-    mode?: any
+type NetworkConfig<Settings> = SharedConfigNode & {
+  connection?: Settings
+  replicas?: {
+    write: { connection: Settings | undefined; pool?: SharedConfigNode['pool'] }
+    read: { connection: (Settings | undefined)[]; pool?: SharedConfigNode['pool'] }
   }
-  replicas?: never
 }
 
-/**
- * The LibSQL specific config options are taken directly from the
- * driver. https://github.com/mapbox/node-sqlite3/wiki/API#new-sqlite3databasefilename-mode-callback
- *
- * LibSQL dialect is a drop-in replacement for SQLite and hence the config
- * options are same
- */
+type SqliteConnection = Pick<Knex.Sqlite3ConnectionConfig, 'filename' | 'flags' | 'debug'> & {
+  /** @deprecated Knex builds the mode from flags. */
+  mode?: any
+}
+
+export type SqliteConfig = SharedConfigNode & { replicas?: never } & (
+    | { client: 'sqlite' | 'sqlite3'; connection: SqliteConnection }
+    | {
+        client: 'better-sqlite3'
+        connection: SqliteConnection & Pick<Knex.BetterSqlite3ConnectionConfig, 'options'>
+      }
+  )
+
 export type LibSQLConfig = SharedConfigNode & {
   client: 'libsql'
-  connection: {
-    filename: string
-    flags?: string[]
-    debug?: boolean
-    mode?: any
-  }
+  connection: SqliteConnection
   replicas?: never
 }
 
-/**
- * The MYSQL specific config options are taken directly from the
- * driver. https://www.npmjs.com/package/mysql#connection-options
- *
- * Knex forwards all config options to the driver directly. So feel
- * free to define them (let us know, in case any options are missing)
- */
-type MysqlConnectionNode = {
-  socketPath?: string
-  localAddress?: string
-  charset?: string
-  timezone?: string
-  stringifyObjects?: boolean
-  insecureAuth?: boolean
-  typeCast?: boolean
-  supportBigNumbers?: boolean
-  bigNumberStrings?: boolean
-  dateStrings?: boolean | string[]
-  flags?: string
-  ssl?: any
-}
-
-/**
- * mysql2 options for compatibility to mysql
- */
-type Mysql2AdditionalOptions = {
-  decimalNumbers?: boolean
-}
-
-export type MysqlConfig = SharedConfigNode & {
-  client: 'mysql' | 'mysql2'
-  version?: string
-  connection?: SharedConnectionNode & MysqlConnectionNode & Mysql2AdditionalOptions
-  replicas?: {
-    write: {
-      connection: MysqlConfig['connection']
-      pool?: MysqlConfig['pool']
-    }
-    read: {
-      connection: MysqlConfig['connection'][]
-      pool?: MysqlConfig['pool']
-    }
+// Both drivers read charsetNumber, though Knex only declares it for mysql2.
+type MysqlConnection = Pick<Knex.MySql2ConnectionConfig, 'charsetNumber'> &
+  Pick<
+    Knex.MySqlConnectionConfig,
+    | 'host'
+    | 'port'
+    | 'user'
+    | 'password'
+    | 'database'
+    | 'socketPath'
+    | 'localAddress'
+    | 'charset'
+    | 'timezone'
+    | 'connectTimeout'
+    | 'stringifyObjects'
+    | 'insecureAuth'
+    | 'queryFormat'
+    | 'supportBigNumbers'
+    | 'bigNumberStrings'
+    | 'trace'
+    | 'multipleStatements'
+  > & {
+    dateStrings?: boolean | string[]
+    flags?: string | string[]
+    debug?: boolean | string[]
+    typeCast?:
+      | boolean
+      | ((
+          field: {
+            type: string
+            length: number
+            db: string
+            table: string
+            name: string
+            string(encoding?: string): string | null
+            buffer(): Buffer | null
+            geometry(): unknown
+          },
+          next: () => unknown
+        ) => any)
   }
+
+type Mysql2Certificate = string | string[] | Buffer | Buffer[]
+
+type Mysql2Connection = MysqlConnection &
+  Pick<
+    Knex.MySql2ConnectionConfig,
+    | 'decimalNumbers'
+    | 'authPlugins'
+    | 'authSwitchHandler'
+    | 'compress'
+    | 'connectAttributes'
+    | 'enableKeepAlive'
+    | 'keepAliveInitialDelay'
+    | 'maxPreparedStatements'
+    | 'namedPlaceholders'
+    | 'passwordSha1'
+    | 'uri'
+  > & {
+    password1?: string
+    password2?: string
+    password3?: string
+    noBackslashEscapes?: boolean
+    infileStreamFactory?: (path: string) => Readable
+    maxAllowedPacket?: number
+    pipelining?: boolean | number
+    stream?: Duplex | ((options: any) => Duplex)
+    disableEval?: boolean
+    enableCleartextPlugin?: boolean
+    allowPublicKeyRetrieval?: boolean
+    serverPublicKey?: RsaPublicKey | KeyLike
+    jsonStrings?: boolean
+    gracefulEnd?: boolean
+    ssl?:
+      | false
+      | string
+      | {
+          pfx?: string | Buffer | Array<string | Buffer | PxfObject>
+          key?: Mysql2Certificate
+          passphrase?: string
+          cert?: Mysql2Certificate
+          ca?: SecureContextOptions['ca']
+          crl?: Mysql2Certificate
+          ciphers?: string
+          ecdhCurve?: string
+          sigalgs?: string
+          secureOptions?: number
+          rejectUnauthorized?: boolean
+          minVersion?: string
+          maxVersion?: string
+          verifyIdentity?: boolean
+        }
+  }
+
+export type MysqlConfig = { version?: string } & (
+  | ({ client: 'mysql' } & NetworkConfig<
+      MysqlConnection & {
+        localInfile?: boolean
+        ssl?:
+          | false
+          | string
+          | (Pick<SecureContextOptions, 'ca' | 'cert' | 'key' | 'passphrase' | 'ciphers'> & {
+              rejectUnauthorized?: boolean
+            })
+        /** @deprecated The mysql driver ignores decimalNumbers. Use mysql2. */
+        decimalNumbers?: boolean
+      }
+    >)
+  | ({ client: 'mysql2' } & NetworkConfig<Mysql2Connection>)
+)
+
+type PostgresConnection = Pick<
+  Knex.PgConnectionConfig,
+  | 'host'
+  | 'port'
+  | 'user'
+  | 'password'
+  | 'database'
+  | 'connectionString'
+  | 'keepAlive'
+  | 'stream'
+  | 'statement_timeout'
+  | 'ssl'
+  | 'query_timeout'
+  | 'keepAliveInitialDelayMillis'
+  | 'idle_in_transaction_session_timeout'
+  | 'application_name'
+  | 'connectionTimeoutMillis'
+  | 'options'
+> & {
+  // Knex widens the format to string, which rejects pg.types under strictFunctionTypes.
+  types?: { getTypeParser: (oid: number, format: 'text' | 'binary') => any }
+  enableChannelBinding?: boolean
+  sslnegotiation?: 'postgres' | 'direct'
+  lock_timeout?: number
+  fallback_application_name?: string
+  client_encoding?: string
+  pipeline?: boolean
 }
 
-/**
- * Config is picked from PostgreSQL driver, just refer their docs
- * https://node-postgres.com/features/connecting#programmatic.
- *
- * - `returning` is added by knex and not driver.
- * - `searchPath` is also added by Knex.
- *
- * Knex forwards all config options to the driver directly. So feel
- * free to define them (let us know, in case any options are missing)
- */
-type PostgresConnectionNode = {
-  ssl?: boolean | ConnectionOptions
-  connectionString?: string
-}
-export type PostgreConfig = SharedConfigNode & {
-  client: 'pg' | 'postgres' | 'postgresql'
+type PostgresConfig = NetworkConfig<string | PostgresConnection> & {
   version?: string
   returning?: string
-  connection?: string | (SharedConnectionNode & PostgresConnectionNode)
-  replicas?: {
-    write: {
-      connection: PostgreConfig['connection']
-      pool?: PostgreConfig['pool']
-    }
-    read: {
-      connection: PostgreConfig['connection'][]
-      pool?: PostgreConfig['pool']
-    }
-  }
   searchPath?: string[]
   wrapIdentifier?: (value: string) => string
 }
 
-/**
- * Redshift uses `pg` driver. So config options are same as Postgres.
- * https://node-postgres.com/features/connecting#programmatic.
- *
- * Knex forwards all config options to the driver directly. So feel
- * free to define them (let us know, in case any options are missing)
- */
-export type RedshiftConfig = PostgreConfig & {
-  client: 'redshift'
-}
+export type PostgreConfig = PostgresConfig & { client: 'pg' | 'postgres' | 'postgresql' }
+export type RedshiftConfig = PostgresConfig & { client: 'redshift' }
 
-/**
- * Please install `oracledb` driver and not the `oracle`. The later is
- * deprecated. Config is only allowed for `oracledb`.
- *
- * Please refer to the driver configuration docs to learn more about the
- * config values.
- * https://oracle.github.io/node-oracledb/doc/api.html#oracledbproperties
- */
-type OracleConnectionNode = {
+type OracleConnection = Partial<
+  Pick<Knex.OracleDbConnectionConfig, 'host' | 'user' | 'password' | 'database' | 'connectString'>
+> & {
+  port?: number
+  externalAuth?: boolean
+  prefetchRowCount?: number
+  stmtCacheSize?: number
+  // Kept for Lucid 22.x callers. The adapter does not forward these settings.
   autoCommit?: boolean
   connectionClass?: string
   edition?: string
-  externalAuth?: boolean
   fetchArraySize?: number
   fetchAsBuffer?: any[]
   lobPrefetchSize?: number
   maxRows?: number
   oracleClientVersion?: number
-  connectString?: string
 }
-export type OracleConfig = SharedConfigNode & {
+
+export type OracleConfig = NetworkConfig<OracleConnection> & {
   client: 'oracledb'
-  connection?: SharedConnectionNode & OracleConnectionNode
-  replicas?: {
-    write: {
-      connection: OracleConfig['connection']
-      pool?: OracleConfig['pool']
-    }
-    read: {
-      connection: OracleConfig['connection'][]
-      pool?: OracleConfig['pool']
-    }
-  }
   fetchAsString?: any[]
 }
 
-/**
- * Config values are taken directly from the driver config.
- * https://www.npmjs.com/package/mssql#config.
- *
- * Knex forwards all config options to the driver directly. So feel
- * free to define them (let us know, in case any options are missing)
- */
-type MssqlConnectionNode = {
-  server: string
-  domain?: string
-  connectionTimeout?: number
+// Knex declares these fields readonly, but Lucid 22.x lets apps update them.
+type Mutable<T> = { -readonly [Key in keyof T]: T[Key] }
+
+type MssqlOptions = Mutable<
+  Pick<
+    NonNullable<Knex.MsSqlConnectionConfigBase['options']>,
+    | 'useUTC'
+    | 'tdsVersion'
+    | 'appName'
+    | 'abortTransactionOnError'
+    | 'trustedConnection'
+    | 'instanceName'
+    | 'enableArithAbort'
+    | 'maxRetriesOnTransientErrors'
+    | 'multiSubnetFailover'
+    | 'packetSize'
+    | 'trustServerCertificate'
+    | 'mapBinding'
+  >
+> & {
+  encrypt?: boolean | 'strict'
+  isolationLevel?: number | NonNullable<Knex.MsSqlConnectionConfigBase['options']>['isolationLevel']
+  cancelTimeout?: number
+  connectionRetryInterval?: number
+  connector?: () => Promise<Socket>
+  connectTimeout?: number
+  connectionIsolationLevel?: number
+  cryptoCredentialsDetails?: SecureContextOptions
+  database?: string
+  datefirst?: number
+  dateFormat?: string
+  debug?: { data: boolean; packet: boolean; payload: boolean; token: boolean }
+  enableAnsiNull?: boolean
+  enableAnsiNullDefault?: boolean
+  enableAnsiPadding?: boolean
+  enableAnsiWarnings?: boolean
+  enableConcatNullYieldsNull?: boolean
+  enableCursorCloseOnCommit?: boolean | null
+  enableImplicitTransactions?: boolean
+  enableNumericRoundabort?: boolean
+  enableQuotedIdentifier?: boolean
+  fallbackToDefaultDb?: boolean
+  language?: string
+  localAddress?: string
+  lowerCaseGuids?: boolean
+  port?: number
+  readOnlyIntent?: boolean
   requestTimeout?: number
-  parseJSON?: boolean
-  options?: {
-    encrypt?: boolean
-    useUTC?: boolean
-    tdsVersion?: string
-    appName?: string
-    abortTransactionOnError?: boolean
-    trustedConnection?: boolean
-    instanceName?: string
-    enableArithAbort?: boolean
-    isolationLevel?:
-      'READ_UNCOMMITTED' | 'READ_COMMITTED' | 'REPEATABLE_READ' | 'SERIALIZABLE' | 'SNAPSHOT'
-    maxRetriesOnTransientErrors?: number
-    multiSubnetFailover?: boolean
-    packetSize?: number
-    trustServerCertificate?: boolean
-  }
+  serverName?: string
+  textsize?: number
+  workstationId?: string
 }
-export type MssqlConfig = SharedConfigNode & {
+
+type MssqlConnection = Pick<
+  Knex.MsSqlConnectionConfigBase,
+  | 'server'
+  | 'userName'
+  | 'password'
+  | 'domain'
+  | 'port'
+  | 'connectionTimeout'
+  | 'requestTimeout'
+  | 'parseJSON'
+> & {
+  host?: string
+  user?: string
+  database?: string
+  type?: Knex.MsSqlAuthenticationTypeOptions | 'azure-active-directory-default'
+  token?: string
+  clientId?: string
+  clientSecret?: string
+  tenantId?: string
+  msiEndpoint?: string
+  credential?: Knex.MsSqlTokenCredential
+  encrypt?: boolean | 'strict'
+  timeout?: number
+  debug?: boolean
+  options?: MssqlOptions
+}
+
+export type MssqlConfig = NetworkConfig<MssqlConnection> & {
   client: 'mssql'
   version?: string
-  connection?: SharedConnectionNode & MssqlConnectionNode
-  replicas?: {
-    write: {
-      connection: MssqlConfig['connection']
-      pool?: MssqlConfig['pool']
-    }
-    read: {
-      connection: MssqlConfig['connection'][]
-      pool?: MssqlConfig['pool']
-    }
-  }
 }
 
 /**
