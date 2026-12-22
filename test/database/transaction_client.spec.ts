@@ -264,6 +264,86 @@ test.group('Transaction | query', (group) => {
     )
   })
 
+  test('run nested hooks sequentially on outer {event}')
+    .with([{ event: 'commit' }, { event: 'rollback' }] as const)
+    .run(async ({ assert }, { event }) => {
+      const db = getDb()
+      const stack: string[] = []
+      await db.transaction(async (outer) => {
+        outer.after(event, () => {
+          stack.push('A')
+        })
+        await outer.transaction(async (inner) => {
+          inner.after(event, async () => {
+            await Promise.resolve()
+            stack.push('B')
+          })
+          inner.after(event, () => {
+            stack.push('C')
+          })
+        })
+        outer.after(event, () => {
+          stack.push('D')
+        })
+
+        assert.deepEqual(stack, [])
+        await outer[event]()
+      })
+      assert.deepEqual(stack, ['A', 'B', 'C', 'D'])
+    })
+
+  test('defer hooks through multiple savepoints until outer {event}')
+    .with([{ event: 'commit' }, { event: 'rollback' }] as const)
+    .run(async ({ assert }, { event }) => {
+      const db = getDb()
+      const stack: string[] = []
+      await db.transaction(async (outer) => {
+        const middle = await outer.transaction()
+        const inner = await middle.transaction()
+
+        inner.after('commit', () => {
+          stack.push('commit')
+        })
+        inner.after('rollback', () => {
+          stack.push('rollback')
+        })
+
+        await inner.commit()
+        assert.deepEqual(stack, [])
+        await middle.commit()
+        assert.deepEqual(stack, [])
+        await outer[event]()
+      })
+
+      assert.deepEqual(stack, [event])
+    })
+
+  test('run inherited rollback hooks and pass no hooks up after a savepoint rollback', async ({
+    assert,
+  }) => {
+    const db = getDb()
+    const stack: string[] = []
+
+    await db.transaction(async (outer) => {
+      const middle = await outer.transaction()
+      middle.after('rollback', () => {
+        stack.push('middle')
+      })
+      await middle.transaction(async (inner) => {
+        inner.after('commit', () => {
+          stack.push('commit')
+        })
+        inner.after('rollback', () => {
+          stack.push('inner')
+        })
+      })
+      await middle.rollback()
+      assert.deepEqual(stack, ['middle', 'inner'])
+    })
+
+    assert.deepEqual(stack, ['middle', 'inner'])
+  })
+
   test('execute after commit hook', async ({ assert }) => {
     const stack: string[] = []
     const connection = new Connection('primary', getConfig(), logger)
