@@ -500,6 +500,7 @@ export interface ChainableContract {
   hasAggregates: boolean
   hasGroupBy: boolean
   hasUnion: boolean
+  hasDistinct: boolean
   keysResolver?: (columnName: string) => string
 
   from: FromTable<this>

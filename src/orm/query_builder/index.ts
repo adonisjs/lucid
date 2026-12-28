@@ -222,6 +222,25 @@ export class ModelQueryBuilder
   }
 
   /**
+   * Returns a query to count the rows of the given query. The knex client is
+   * taken from the given query, since it might be attached to a transaction.
+   */
+  private getSubQueryCountQuery(
+    query: ModelQueryBuilderContract<LucidModel, any>
+  ): ModelQueryBuilderContract<LucidModel, { total: number }> {
+    return new ModelQueryBuilder(
+      (query.knexQuery as any)['client'].queryBuilder(),
+      this.model,
+      this.client
+    )
+      .from(query.as('subQuery'))
+      .count('* as total')
+      .debug(this.debugQueries)
+      .reporterData(Object.assign(this.getQueryData(), this.customReporterData))
+      .pojo()
+  }
+
+  /**
    * Ensures that we are not executing `update` or `del` when using read only
    * client
    */
@@ -831,9 +850,15 @@ export class ModelQueryBuilder
       .clearOrder()
       .clearLimit()
       .clearOffset()
-      .clearSelect()
-      .count('* as total')
       .pojo<{ total: number }>()
+
+    /**
+     * The distinct clause is part of the select statement. Therefore, we keep
+     * the select statement and count the rows of the distinct query instead
+     */
+    if (!countQuery.hasDistinct) {
+      countQuery.clearSelect().count('* as total')
+    }
 
     /**
      * We pass both the counts query and the main query to the
@@ -844,8 +869,14 @@ export class ModelQueryBuilder
       await this.model.$hooks.runner('before:fetch').run(this)
     }
 
-    const aggregateResult = await countQuery.exec()
-    const total = this.hasGroupBy ? aggregateResult.length : aggregateResult[0].total
+    let total: number
+    if (countQuery.hasDistinct) {
+      const aggregateResult = await this.getSubQueryCountQuery(countQuery).exec()
+      total = aggregateResult[0].total
+    } else {
+      const aggregateResult = await countQuery.exec()
+      total = this.hasGroupBy ? aggregateResult.length : aggregateResult[0].total
+    }
 
     const results = total > 0 ? await this.forPage(page, perPage).execQuery() : []
 

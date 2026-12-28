@@ -7228,6 +7228,76 @@ test.group('Base Model | paginate', (group) => {
     })
   })
 
+  test('paginate through rows with select distinct', async ({ fs, assert }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query().distinct('countryId').orderBy('countryId').paginate(2, 2)
+
+    assert.deepEqual(
+      users.all().map((user) => user.countryId),
+      [2]
+    )
+    assert.equal(users.total, 3)
+    assert.equal(users.lastPage, 2)
+    assert.isFalse(users.hasMorePages)
+  })
+
+  test('apply before paginate hook constraints to the total of distinct rows', async ({
+    fs,
+    assert,
+  }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+
+      @beforePaginate()
+      static ignoreFirstCountry(queries: [ModelQueryBuilder, ModelQueryBuilder]) {
+        queries.forEach((query) => query.where('countryId', '>', 0))
+      }
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query().distinct('countryId').orderBy('countryId').paginate(1, 5)
+
+    assert.deepEqual(
+      users.all().map((user) => user.countryId),
+      [1, 2]
+    )
+    assert.equal(users.total, 2)
+  })
+
   test('serialize from model paginator', async ({ fs, assert }) => {
     const app = new AppFactory().create(fs.baseUrl, () => {})
     await app.init()
