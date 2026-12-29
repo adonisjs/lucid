@@ -7520,11 +7520,13 @@ test.group('Model | ManyToMany | pagination', (group) => {
       ])
 
     const user = await User.find(1)
-    const skills = await user!.related('skills').query().distinct('name').paginate(1, 1)
+    for (const selected of ['name', 'skills.*']) {
+      const skills = await user!.related('skills').query().distinct(selected).paginate(1, 1)
 
-    assert.lengthOf(skills.all(), 1)
-    assert.equal(skills.total, 2)
-    assert.equal(skills.lastPage, 2)
+      assert.lengthOf(skills.all(), 1)
+      assert.equal(skills.total, 2)
+      assert.equal(skills.lastPage, 2)
+    }
   })
 
   test('disallow paginate during preload', async ({ fs, assert }) => {

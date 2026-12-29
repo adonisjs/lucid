@@ -243,10 +243,12 @@ export class ModelQueryBuilder
     /**
      * Give each selected column and aggregate its own name. MySQL and SQL Server
      * do not allow duplicate names inside a sub query, for example: "skills.*, name".
-     * SQL Server does not allow unnamed aggregates either. The columns of
-     * "distinct on" are not part of the output.
+     * SQL Server does not allow unnamed aggregates either. A repeated "*" cannot
+     * be renamed, but adds nothing to a distinct row, so it is selected once. The
+     * columns of "distinct on" are not part of the output.
      */
     let columnsCounter = 0
+    const wildcards = new Set<string>()
     const nextAlias = () => `distinct_column_${++columnsCounter}`
     const hasAlias = (column: any) => typeof column !== 'string' || /\sas\s/i.test(column)
 
@@ -268,8 +270,18 @@ export class ModelQueryBuilder
 
       return {
         ...statement,
-        value: value.map((column: any) => {
-          return hasAlias(column) || column.endsWith('*') ? column : `${column} as ${nextAlias()}`
+        value: value.flatMap((column: any) => {
+          if (hasAlias(column)) {
+            return [column]
+          }
+          if (!column.endsWith('*')) {
+            return [`${column} as ${nextAlias()}`]
+          }
+          if (wildcards.has(column)) {
+            return []
+          }
+          wildcards.add(column)
+          return [column]
         }),
       }
     })
