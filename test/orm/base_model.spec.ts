@@ -46,6 +46,7 @@ import {
   resetTables,
   FakeAdapter,
   getBaseModel,
+  createEmitter,
   sleep,
   cleanup as cleanupTables,
 } from '../../test-helpers/index.js'
@@ -7296,6 +7297,144 @@ test.group('Base Model | paginate', (group) => {
       [1, 2]
     )
     assert.equal(users.total, 2)
+  })
+
+  test('paginate through distinct rows when a column is selected twice', async ({ fs, assert }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query()
+      .select('id', 'countryId')
+      .distinct('countryId')
+      .orderBy('id')
+      .paginate(1, 2)
+
+    assert.lengthOf(users.all(), 2)
+    assert.equal(users.total, 5)
+  })
+
+  test('paginate through distinct rows of a common table expression', async ({ fs, assert }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query()
+      .with('some_users', (query) => query.from('users').where('country_id', '>', 0))
+      .from('some_users')
+      .distinct('countryId')
+      .orderBy('countryId')
+      .paginate(1, 1)
+
+    assert.deepEqual(
+      users.all().map((user) => user.countryId),
+      [1]
+    )
+    assert.equal(users.total, 2)
+  }).skip(process.env.DB === 'mysql_legacy', 'CTEs not supported in MySQL 5.x')
+
+  test('do not count the default count when before paginate hook adds distinct', async ({
+    fs,
+    assert,
+  }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+
+      @beforePaginate()
+      static distinctRows(queries: [ModelQueryBuilder, ModelQueryBuilder]) {
+        queries.forEach((query) => query.distinct())
+      }
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query().select('id').orderBy('id').paginate(1, 2)
+
+    assert.lengthOf(users.all(), 2)
+    assert.equal(users.total, 5)
+  })
+
+  test('use reporter data of the count query when counting distinct rows', async ({
+    fs,
+    assert,
+  }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const emitter = createEmitter()
+    const db = getDb(emitter)
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+
+      @beforePaginate()
+      static reportCount([countQuery]: [ModelQueryBuilder, ModelQueryBuilder]) {
+        countQuery.debug(true).reporterData({ purpose: 'count' })
+      }
+    }
+
+    const events: any[] = []
+    emitter.on('db:query', (event: any) => {
+      events.push(event)
+    })
+
+    await User.query().distinct('countryId').paginate(1)
+
+    assert.lengthOf(events, 1)
+    assert.equal(events[0].purpose, 'count')
+    assert.equal(events[0].model, 'User')
   })
 
   test('serialize from model paginator', async ({ fs, assert }) => {

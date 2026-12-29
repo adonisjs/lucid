@@ -226,17 +226,56 @@ export class ModelQueryBuilder
    * taken from the given query, since it might be attached to a transaction.
    */
   private getSubQueryCountQuery(
-    query: ModelQueryBuilderContract<LucidModel, any>
+    query: ModelQueryBuilder
   ): ModelQueryBuilderContract<LucidModel, { total: number }> {
-    return new ModelQueryBuilder(
-      (query.knexQuery as any)['client'].queryBuilder(),
-      this.model,
-      this.client
+    const subQuery = query.toKnex() as any
+    const knexQuery = subQuery.client.queryBuilder()
+
+    /**
+     * Keep the CTEs at the top level, since SQL Server does not allow
+     * them inside a sub query
+     */
+    knexQuery._statements.push(
+      ...subQuery._statements.filter(({ grouping }: any) => grouping === 'with')
     )
+    subQuery.clear('with')
+
+    /**
+     * Give each selected column its own name. MySQL and SQL Server do not allow
+     * duplicate names inside a sub query, for example: "skills.*, name". The
+     * columns of "distinct on" are not part of the output.
+     */
+    let columnsCounter = 0
+    subQuery._statements = subQuery._statements.map((statement: any) => {
+      if (
+        statement.grouping !== 'columns' ||
+        statement.distinctOn ||
+        !Array.isArray(statement.value)
+      ) {
+        return statement
+      }
+
+      return {
+        ...statement,
+        value: statement.value.map((column: any) => {
+          return typeof column === 'string' && !/\*$|\sas\s/i.test(column)
+            ? `${column} as distinct_column_${++columnsCounter}`
+            : column
+        }),
+      }
+    })
+
+    /**
+     * Knex reads the timeout from the outermost query
+     */
+    knexQuery._timeout = subQuery._timeout
+    knexQuery._cancelOnTimeout = subQuery._cancelOnTimeout
+
+    return new ModelQueryBuilder(knexQuery, this.model, this.client)
       .from(query.as('subQuery'))
       .count('* as total')
-      .debug(this.debugQueries)
-      .reporterData(Object.assign(this.getQueryData(), this.customReporterData))
+      .debug(query.debugQueries)
+      .reporterData(Object.assign(query.getQueryData(), query.customReporterData))
       .pojo()
   }
 
@@ -856,7 +895,8 @@ export class ModelQueryBuilder
      * The distinct clause is part of the select statement. Therefore, we keep
      * the select statement and count the rows of the distinct query instead
      */
-    if (!countQuery.hasDistinct) {
+    const isDistinctQuery = countQuery.hasDistinct
+    if (!isDistinctQuery) {
       countQuery.clearSelect().count('* as total')
     }
 
@@ -869,9 +909,15 @@ export class ModelQueryBuilder
       await this.model.$hooks.runner('before:fetch').run(this)
     }
 
+    /**
+     * A hook might have replaced the distinct select statement with its own
+     * count. Also, adding distinct to the default count must not wrap it
+     */
     let total: number
-    if (countQuery.hasDistinct) {
-      const aggregateResult = await this.getSubQueryCountQuery(countQuery).exec()
+    if (isDistinctQuery && countQuery.hasDistinct) {
+      const aggregateResult = await this.getSubQueryCountQuery(
+        countQuery as unknown as ModelQueryBuilder
+      ).exec()
       total = aggregateResult[0].total
     } else {
       const aggregateResult = await countQuery.exec()
