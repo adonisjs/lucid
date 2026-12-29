@@ -7400,6 +7400,74 @@ test.group('Base Model | paginate', (group) => {
     assert.equal(users.total, 5)
   })
 
+  test('paginate through distinct rows with aggregates', async ({ fs, assert }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query()
+      .distinct('countryId')
+      .count(['id'])
+      .max('id')
+      .groupBy('countryId')
+      .orderBy('countryId')
+      .paginate(1, 2)
+
+    assert.lengthOf(users.all(), 2)
+    assert.equal(users.total, 3)
+  })
+
+  test('count distinct rows when before paginate hook replaces the select statement', async ({
+    fs,
+    assert,
+  }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+
+      @beforePaginate()
+      static distinctCountries(queries: [ModelQueryBuilder, ModelQueryBuilder]) {
+        queries.forEach((query) => query.clearSelect().distinct('countryId'))
+      }
+    }
+
+    const usersToInsert = getUsers(5).map((user, index) => {
+      return { ...user, country_id: index % 3 }
+    })
+    await db.insertQuery().table('users').multiInsert(usersToInsert)
+
+    const users = await User.query().orderBy('countryId').paginate(1, 2)
+
+    assert.lengthOf(users.all(), 2)
+    assert.equal(users.total, 3)
+  })
+
   test('use reporter data of the count query when counting distinct rows', async ({
     fs,
     assert,

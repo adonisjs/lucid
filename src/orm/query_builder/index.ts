@@ -241,26 +241,35 @@ export class ModelQueryBuilder
     subQuery.clear('with')
 
     /**
-     * Give each selected column its own name. MySQL and SQL Server do not allow
-     * duplicate names inside a sub query, for example: "skills.*, name". The
-     * columns of "distinct on" are not part of the output.
+     * Give each selected column and aggregate its own name. MySQL and SQL Server
+     * do not allow duplicate names inside a sub query, for example: "skills.*, name".
+     * SQL Server does not allow unnamed aggregates either. The columns of
+     * "distinct on" are not part of the output.
      */
     let columnsCounter = 0
+    const nextAlias = () => `distinct_column_${++columnsCounter}`
+    const hasAlias = (column: any) => typeof column !== 'string' || /\sas\s/i.test(column)
+
     subQuery._statements = subQuery._statements.map((statement: any) => {
-      if (
-        statement.grouping !== 'columns' ||
-        statement.distinctOn ||
-        !Array.isArray(statement.value)
-      ) {
+      const { grouping, type, distinctOn, value } = statement
+      if (grouping !== 'columns' || distinctOn) {
+        return statement
+      }
+
+      if (type === 'aggregate') {
+        return Array.isArray(value) || !hasAlias(value)
+          ? { ...statement, value: { [nextAlias()]: value } }
+          : statement
+      }
+
+      if (type || !Array.isArray(value)) {
         return statement
       }
 
       return {
         ...statement,
-        value: statement.value.map((column: any) => {
-          return typeof column === 'string' && !/\*$|\sas\s/i.test(column)
-            ? `${column} as distinct_column_${++columnsCounter}`
-            : column
+        value: value.map((column: any) => {
+          return hasAlias(column) || column.endsWith('*') ? column : `${column} as ${nextAlias()}`
         }),
       }
     })
@@ -895,9 +904,10 @@ export class ModelQueryBuilder
      * The distinct clause is part of the select statement. Therefore, we keep
      * the select statement and count the rows of the distinct query instead
      */
-    const isDistinctQuery = countQuery.hasDistinct
-    if (!isDistinctQuery) {
+    let defaultCount: any
+    if (!countQuery.hasDistinct) {
       countQuery.clearSelect().count('* as total')
+      defaultCount = (countQuery.knexQuery as any)['_statements'].at(-1)
     }
 
     /**
@@ -910,11 +920,12 @@ export class ModelQueryBuilder
     }
 
     /**
-     * A hook might have replaced the distinct select statement with its own
-     * count. Also, adding distinct to the default count must not wrap it
+     * Hooks can change the select statement. Therefore, look at the count query
+     * again, but never count the row returned by the default count
      */
     let total: number
-    if (isDistinctQuery && countQuery.hasDistinct) {
+    const hasDefaultCount = (countQuery.knexQuery as any)['_statements'].includes(defaultCount)
+    if (countQuery.hasDistinct && !hasDefaultCount) {
       const aggregateResult = await this.getSubQueryCountQuery(
         countQuery as unknown as ModelQueryBuilder
       ).exec()
