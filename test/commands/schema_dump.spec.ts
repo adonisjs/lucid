@@ -28,6 +28,8 @@ test.group('schema:dump', (group) => {
       'adonis_schema',
       'adonis_schema_versions',
       'adonis_patches',
+      'adonis_patches_versions',
+      'adonis_patches_archive',
       'schema_users',
     ])
     await setup()
@@ -36,6 +38,8 @@ test.group('schema:dump', (group) => {
         'adonis_schema',
         'adonis_schema_versions',
         'adonis_patches',
+        'adonis_patches_versions',
+        'adonis_patches_archive',
         'schema_users',
       ])
     }
@@ -71,8 +75,13 @@ test.group('schema:dump', (group) => {
     })
     await db.connection().table('adonis_schema_versions').insert({ version: 2 })
 
-    await db.connection().schema.createTable('adonis_patches', (table) => {
-      table.increments()
+    for (let tableName of ['adonis_patches', 'adonis_patches_archive']) {
+      await db.connection().schema.createTable(tableName, (table) => {
+        table.increments()
+      })
+    }
+    await db.connection().schema.createTable('adonis_patches_versions', (table) => {
+      table.integer('version').unsigned().primary()
     })
 
     const command = await ace.create(SchemaDump, [])
@@ -88,7 +97,8 @@ test.group('schema:dump', (group) => {
     assert.include(dumpContents, 'adonis_schema')
     assert.include(dumpContents, 'database/migrations/1_create_users')
     assert.notInclude(dumpContents, 'jul@adonisjs.com')
-    assert.notInclude(dumpContents, 'adonis_patches')
+    assert.include(dumpContents, 'adonis_patches_archive')
+    assert.notMatch(dumpContents, /adonis_patches(_versions)?(_id_seq)?\b/)
     assert.equal(manifest.connection, 'primary')
     assert.equal(manifest.dumpPath, 'database/schema/primary-schema.sql')
     assert.equal(manifest.schemaTableName, 'adonis_schema')

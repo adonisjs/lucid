@@ -8,6 +8,7 @@
  */
 
 import { basename } from 'node:path'
+import { isScriptFile } from '@poppinss/utils'
 import { fsReadAll } from '@poppinss/utils/fs'
 import { args, BaseCommand, flags } from '@adonisjs/core/ace'
 import stringHelpers from '@adonisjs/core/helpers/string'
@@ -40,6 +41,7 @@ export default class MakePatch extends BaseCommand {
    */
   async run(): Promise<void> {
     const patches = await fsReadAll(this.app.makePath('database/patches'), {
+      filter: isScriptFile,
       ignoreMissingRoot: true,
     })
     const lastNumber = Math.max(0, ...patches.map((file) => Number.parseInt(basename(file)) || 0))
