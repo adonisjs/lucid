@@ -46,6 +46,7 @@ export class MysqlSchemaState extends BaseSchemaState {
      * - `--skip-comments`: remove noisy, non-structural metadata
      * - `--skip-set-charset`: avoid client-specific charset prologue noise
      * - `--tz-utc`: normalize timestamp dumping behavior
+     * - `--ignore-table`: patches are tracked separately from the migrations
      */
     const args = [
       '--no-data',
@@ -55,6 +56,8 @@ export class MysqlSchemaState extends BaseSchemaState {
       '--skip-comments',
       '--skip-set-charset',
       '--tz-utc',
+      `--ignore-table=${connection.database}.adonis_patches`,
+      `--ignore-table=${connection.database}.adonis_patches_versions`,
       ...this.getConnectionArguments(connection),
       connection.database,
     ]

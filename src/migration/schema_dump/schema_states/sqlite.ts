@@ -86,9 +86,9 @@ export class SqliteSchemaState extends BaseSchemaState {
   }
 
   /**
-   * Remove SQLite internal table definitions from the generated output.
+   * Remove SQLite internal and patches table definitions from the generated output.
    */
   private removeInternalTables(output: string) {
-    return output.replace(/CREATE TABLE sqlite_.+?\);\s*/gis, '')
+    return output.replace(/CREATE TABLE [`"]?(sqlite_|adonis_patches).+?\);\s*/gis, '')
   }
 }

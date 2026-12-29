@@ -8,7 +8,6 @@
  */
 
 import Status from '../migration/status.js'
-import { registerPatchesConnection } from './_connection.js'
 import { MigrationRunner } from '../../src/migration/runner.js'
 
 export default class PatchStatus extends Status {
@@ -23,7 +22,8 @@ export default class PatchStatus extends Status {
 
     this.migrator = new MigrationRunner(db, this.app, {
       direction: 'up',
-      connectionName: registerPatchesConnection(db, this.connection),
+      connectionName: this.connection,
+      migrations: { paths: ['database/patches'], tableName: 'adonis_patches' },
     })
   }
 }

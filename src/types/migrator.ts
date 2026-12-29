@@ -7,7 +7,7 @@
  * file that was distributed with this source code.
  */
 
-import type { FileNode } from './database.js'
+import type { FileNode, MigratorConfig } from './database.js'
 
 /**
  * Options accepted by migrator constructor
@@ -19,6 +19,7 @@ export type MigratorOptions =
       schemaPath?: string
       dryRun?: boolean
       disableLocks?: boolean
+      migrations?: Required<Pick<MigratorConfig, 'paths' | 'tableName'>>
     }
   | {
       direction: 'down'
@@ -27,6 +28,7 @@ export type MigratorOptions =
       connectionName?: string
       dryRun?: boolean
       disableLocks?: boolean
+      migrations?: Required<Pick<MigratorConfig, 'paths' | 'tableName'>>
     }
 
 /**

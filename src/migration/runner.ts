@@ -157,7 +157,9 @@ export class MigrationRunner extends EventEmitter {
       this.options.connectionName || this.db.primaryConnectionName
     )
     this.client = this.connectionClient
-    this.config = this.db.getRawConnection(this.client.connectionName)!.config
+
+    const { config } = this.db.getRawConnection(this.client.connectionName)!
+    this.config = { ...config, migrations: { ...config.migrations, ...this.options.migrations } }
     this.migrationsConfig = Object.assign(
       {
         tableName: 'adonis_schema',
@@ -621,10 +623,11 @@ export class MigrationRunner extends EventEmitter {
 
   /**
    * Load the stored schema dump when migrating a fresh database in `up`
-   * direction.
+   * direction. The dump belongs to the migrations defined in the connection
+   * config, hence it is not used when they are overridden.
    */
   private async prepareDatabaseForUp() {
-    if (this.dryRun) {
+    if (this.dryRun || this.options.migrations) {
       await this.makeMigrationsTable()
       return
     }

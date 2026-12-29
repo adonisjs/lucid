@@ -62,7 +62,6 @@ test.group('patch:run', (group) => {
     )
     assert.lengthOf(users, 1)
     assert.isFalse(await db.connection().schema.hasTable('adonis_schema'))
-    assert.isFalse(db.manager.has('primary_patches'))
   })
 
   test('do not re-run patches after truncating the database', async ({ fs, assert }) => {
@@ -93,6 +92,8 @@ test.group('patch:run', (group) => {
     const secondCommand = await ace.create(PatchRun, [])
     await secondCommand.exec()
 
+    secondCommand.assertSucceeded()
+    assert.lengthOf(await db.from('adonis_patches').select('*'), 1)
     assert.lengthOf(await db.from('users').select('*'), 0)
   })
 
@@ -164,9 +165,51 @@ test.group('patch:run', (group) => {
     assert.lengthOf(await db.connection('secondary').from('users').select('*'), 1)
   })
 
-  test('use the latest connection config', async ({ fs, assert }) => {
+  test('run patches on an in-memory database', async ({ fs, assert }) => {
     await fs.create(
-      'database/patches/00001_latest_config.ts',
+      'database/patches/00001_in_memory.ts',
+      `
+      import { BaseSchema } from '../../../../src/schema/main.js'
+      export default class extends BaseSchema {
+        async up() {
+          this.defer(async (db) => {
+            await db.table('users').insert({ username: 'virk' })
+          })
+        }
+      }
+    `
+    )
+
+    const db = getDb(undefined, {
+      connection: 'primary',
+      connections: {
+        primary: {
+          client: 'sqlite3',
+          connection: { filename: ':memory:' },
+          useNullAsDefault: true,
+        },
+      },
+    })
+    await db.connection().schema.createTable('users', (table) => {
+      table.string('username')
+    })
+
+    const ace = await new AceFactory().make(fs.baseUrl, { importer: () => {} })
+    await ace.app.init()
+    ace.app.container.singleton('lucid.db', () => db)
+    ace.ui.switchMode('raw')
+
+    const command = await ace.create(PatchRun, [])
+    await command.exec()
+
+    command.assertSucceeded()
+    assert.lengthOf(await db.from('users').select('*'), 1)
+  })
+
+  test('do not load the schema dump', async ({ fs, assert }) => {
+    await fs.create('database/schema/primary-schema.sql', 'invalid')
+    await fs.create(
+      'database/patches/00001_with_schema_dump.ts',
       `
       import { BaseSchema } from '../../../../src/schema/main.js'
       export default class extends BaseSchema {
@@ -184,12 +227,12 @@ test.group('patch:run', (group) => {
     await ace.app.init()
     ace.app.container.singleton('lucid.db', () => db)
     ace.ui.switchMode('raw')
-    db.manager.add('primary_patches', getConfig())
 
     const command = await ace.create(PatchRun, [])
     await command.exec()
 
-    assert.lengthOf(await db.from('adonis_patches').select('*'), 1)
+    command.assertSucceeded()
+    assert.lengthOf(await db.from('users').select('*'), 1)
   })
 
   test('do not run patches in production without consent', async ({

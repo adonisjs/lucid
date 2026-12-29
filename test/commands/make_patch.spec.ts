@@ -30,7 +30,7 @@ test.group('MakePatch', () => {
 
   test('increment the highest existing patch number', async ({ fs, assert }) => {
     await fs.create('database/patches/00002_first.ts', '')
-    await fs.create('database/patches/00009_second.ts', '')
+    await fs.create('database/patches/users/00009_second.ts', '')
     await fs.create('database/patches/README.md', '')
 
     const ace = await new AceFactory().make(fs.baseUrl, { importer: () => {} })
