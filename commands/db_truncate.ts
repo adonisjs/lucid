@@ -57,7 +57,15 @@ export default class DbTruncate extends BaseCommand {
    */
   private async performTruncate(client: QueryClientContract, schemas: string[]) {
     let tables = await client.getAllTables(schemas)
-    tables = tables.filter((table) => !['adonis_schema', 'adonis_schema_versions'].includes(table))
+    tables = tables.filter(
+      (table) =>
+        ![
+          'adonis_schema',
+          'adonis_schema_versions',
+          'adonis_patches',
+          'adonis_patches_versions',
+        ].includes(table)
+    )
 
     await Promise.all(tables.map((table) => client.truncate(table, true)))
     this.logger.success('Truncated tables successfully')
