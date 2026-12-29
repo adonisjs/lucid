@@ -287,10 +287,11 @@ export class ModelQueryBuilder
     })
 
     /**
-     * Knex reads the timeout from the outermost query
+     * Knex reads the timeout and the connection from the outermost query
      */
     knexQuery._timeout = subQuery._timeout
     knexQuery._cancelOnTimeout = subQuery._cancelOnTimeout
+    knexQuery._connection = subQuery._connection
 
     return new ModelQueryBuilder(knexQuery, this.model, this.client)
       .from(query.as('subQuery'))
@@ -916,10 +917,9 @@ export class ModelQueryBuilder
      * The distinct clause is part of the select statement. Therefore, we keep
      * the select statement and count the rows of the distinct query instead
      */
-    let defaultCount: any
+    const ownStatements = [...(countQuery.knexQuery as any)['_statements']]
     if (!countQuery.hasDistinct) {
       countQuery.clearSelect().count('* as total')
-      defaultCount = (countQuery.knexQuery as any)['_statements'].at(-1)
     }
 
     /**
@@ -933,11 +933,19 @@ export class ModelQueryBuilder
 
     /**
      * Hooks can change the select statement. Therefore, look at the count query
-     * again, but never count the row returned by the default count
+     * again, but never count the row returned by the default count, or by a
+     * count that a hook has added
      */
     let total: number
-    const hasDefaultCount = (countQuery.knexQuery as any)['_statements'].includes(defaultCount)
-    if (countQuery.hasDistinct && !hasDefaultCount) {
+    const hasCount = (countQuery.knexQuery as any)['_statements'].some((statement: any) => {
+      const { type, value } = statement
+      return (
+        type === 'aggregate' &&
+        !ownStatements.includes(statement) &&
+        (typeof value === 'string' ? /\sas\stotal$/i.test(value) : 'total' in value)
+      )
+    })
+    if (countQuery.hasDistinct && !hasCount) {
       const aggregateResult = await this.getSubQueryCountQuery(
         countQuery as unknown as ModelQueryBuilder
       ).exec()

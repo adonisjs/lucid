@@ -7425,6 +7425,7 @@ test.group('Base Model | paginate', (group) => {
       .distinct('countryId')
       .count(['id'])
       .max('id')
+      .min('id', 'total')
       .groupBy('countryId')
       .orderBy('countryId')
       .paginate(1, 2)
@@ -7466,6 +7467,39 @@ test.group('Base Model | paginate', (group) => {
 
     assert.lengthOf(users.all(), 2)
     assert.equal(users.total, 3)
+  })
+
+  test('use the count added by before paginate hook to a distinct query', async ({
+    fs,
+    assert,
+  }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+
+    const BaseModel = getBaseModel(adapter)
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare countryId: number
+
+      @beforePaginate()
+      static ownCount([countQuery]: [ModelQueryBuilder, ModelQueryBuilder]) {
+        countQuery.clearSelect().distinct().count('* as total')
+      }
+    }
+
+    await db.insertQuery().table('users').multiInsert(getUsers(5))
+
+    const users = await User.query().orderBy('id').paginate(1, 2)
+    assert.equal(users.total, 5)
+
+    const distinctUsers = await User.query().distinct('id').orderBy('id').paginate(1, 2)
+    assert.equal(distinctUsers.total, 5)
   })
 
   test('use reporter data of the count query when counting distinct rows', async ({
