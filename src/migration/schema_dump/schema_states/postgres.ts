@@ -90,9 +90,9 @@ export class PgSchemaState extends BaseSchemaState {
        * Patches are tracked separately from the migrations. Restoring their tables
        * would make the executed patches pending again.
        */
-      '--exclude-table=adonis_patches',
-      '--exclude-table=adonis_patches_id_seq',
-      '--exclude-table=adonis_patches_versions',
+      '--exclude-table=*.adonis_patches',
+      '--exclude-table=*.adonis_patches_id_seq',
+      '--exclude-table=*.adonis_patches_versions',
       `--host=${connection.host}`,
       `--port=${connection.port}`,
       `--username=${connection.user}`,
