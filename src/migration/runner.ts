@@ -115,7 +115,9 @@ export class MigrationRunner extends EventEmitter {
   ) {
     super()
     this.client = this.db.connection(this.options.connectionName || this.db.primaryConnectionName)
-    this.config = this.db.getRawConnection(this.client.connectionName)!.config
+
+    const { config } = this.db.getRawConnection(this.client.connectionName)!
+    this.config = { ...config, migrations: { ...config.migrations, ...this.options.migrations } }
     this.migrationsConfig = Object.assign(
       {
         tableName: 'adonis_schema',

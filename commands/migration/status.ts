@@ -23,7 +23,7 @@ export default class Status extends BaseCommand {
     startApp: true,
   }
 
-  private migrator?: MigrationRunner
+  protected migrator?: MigrationRunner
 
   /**
    * Define custom connection
@@ -57,7 +57,7 @@ export default class Status extends BaseCommand {
   /**
    * Instantiating the migrator instance
    */
-  private async instantiateMigrator() {
+  protected async instantiateMigrator() {
     const db = await this.app.container.make('lucid.db')
 
     this.migrator = new MigrationRunner(db, this.app, {
