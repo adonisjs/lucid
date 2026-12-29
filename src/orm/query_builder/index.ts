@@ -222,6 +222,86 @@ export class ModelQueryBuilder
   }
 
   /**
+   * Returns a query to count the rows of the given query. The knex client is
+   * taken from the given query, since it might be attached to a transaction.
+   */
+  private getSubQueryCountQuery(
+    query: ModelQueryBuilder
+  ): ModelQueryBuilderContract<LucidModel, { total: number }> {
+    const subQuery = query.toKnex() as any
+    const knexQuery = subQuery.client.queryBuilder()
+
+    /**
+     * Keep the CTEs at the top level, since SQL Server does not allow
+     * them inside a sub query
+     */
+    knexQuery._statements.push(
+      ...subQuery._statements.filter(({ grouping }: any) => grouping === 'with')
+    )
+    subQuery.clear('with')
+
+    /**
+     * Give each selected column and aggregate its own name. MySQL and SQL Server
+     * do not allow duplicate names inside a sub query, for example: "skills.*, name".
+     * SQL Server does not allow unnamed aggregates either. A repeated "*" cannot
+     * be renamed, but adds nothing to a distinct row, so it is selected once. The
+     * columns of "distinct on" are not part of the output.
+     */
+    let columnsCounter = 0
+    const wildcards = new Set<string>()
+    const nextAlias = () => `distinct_column_${++columnsCounter}`
+    const hasAlias = (column: any) => typeof column !== 'string' || /\sas\s/i.test(column)
+
+    subQuery._statements = subQuery._statements.map((statement: any) => {
+      const { grouping, type, distinctOn, value } = statement
+      if (grouping !== 'columns' || distinctOn) {
+        return statement
+      }
+
+      if (type === 'aggregate') {
+        return Array.isArray(value) || !hasAlias(value)
+          ? { ...statement, value: { [nextAlias()]: value } }
+          : statement
+      }
+
+      if (type || !Array.isArray(value)) {
+        return statement
+      }
+
+      return {
+        ...statement,
+        value: value.flatMap((column: any) => {
+          if (hasAlias(column)) {
+            return [column]
+          }
+          if (!column.endsWith('*')) {
+            return [`${column} as ${nextAlias()}`]
+          }
+          if (wildcards.has(column)) {
+            return []
+          }
+          wildcards.add(column)
+          return [column]
+        }),
+      }
+    })
+
+    /**
+     * Knex reads the timeout and the connection from the outermost query
+     */
+    knexQuery._timeout = subQuery._timeout
+    knexQuery._cancelOnTimeout = subQuery._cancelOnTimeout
+    knexQuery._connection = subQuery._connection
+
+    return new ModelQueryBuilder(knexQuery, this.model, this.client)
+      .from(query.as('subQuery'))
+      .count('* as total')
+      .debug(query.debugQueries)
+      .reporterData(Object.assign(query.getQueryData(), query.customReporterData))
+      .pojo()
+  }
+
+  /**
    * Ensures that we are not executing `update` or `del` when using read only
    * client
    */
@@ -831,9 +911,16 @@ export class ModelQueryBuilder
       .clearOrder()
       .clearLimit()
       .clearOffset()
-      .clearSelect()
-      .count('* as total')
       .pojo<{ total: number }>()
+
+    /**
+     * The distinct clause is part of the select statement. Therefore, we keep
+     * the select statement and count the rows of the distinct query instead
+     */
+    const ownStatements = [...(countQuery.knexQuery as any)['_statements']]
+    if (!countQuery.hasDistinct) {
+      countQuery.clearSelect().count('* as total')
+    }
 
     /**
      * We pass both the counts query and the main query to the
@@ -844,8 +931,29 @@ export class ModelQueryBuilder
       await this.model.$hooks.runner('before:fetch').run(this)
     }
 
-    const aggregateResult = await countQuery.exec()
-    const total = this.hasGroupBy ? aggregateResult.length : aggregateResult[0].total
+    /**
+     * Hooks can change the select statement. Therefore, look at the count query
+     * again, but never count the row returned by the default count, or by a
+     * count that a hook has added
+     */
+    let total: number
+    const hasCount = (countQuery.knexQuery as any)['_statements'].some((statement: any) => {
+      const { type, value } = statement
+      return (
+        type === 'aggregate' &&
+        !ownStatements.includes(statement) &&
+        (typeof value === 'string' ? /\sas\stotal$/i.test(value) : 'total' in value)
+      )
+    })
+    if (countQuery.hasDistinct && !hasCount) {
+      const aggregateResult = await this.getSubQueryCountQuery(
+        countQuery as unknown as ModelQueryBuilder
+      ).exec()
+      total = aggregateResult[0].total
+    } else {
+      const aggregateResult = await countQuery.exec()
+      total = this.hasGroupBy ? aggregateResult.length : aggregateResult[0].total
+    }
 
     const results = total > 0 ? await this.forPage(page, perPage).execQuery() : []
 

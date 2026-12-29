@@ -7482,6 +7482,53 @@ test.group('Model | ManyToMany | pagination', (group) => {
     })
   })
 
+  test('paginate through distinct rows using related query builder', async ({ fs, assert }) => {
+    const app = new AppFactory().create(fs.baseUrl, () => {})
+    await app.init()
+    const db = getDb()
+    const adapter = ormAdapter(db)
+    const BaseModel = getBaseModel(adapter)
+
+    class Skill extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @column()
+      declare name: string
+    }
+
+    class User extends BaseModel {
+      @column({ isPrimary: true })
+      declare id: number
+
+      @manyToMany(() => Skill)
+      declare skills: ManyToMany<typeof Skill>
+    }
+
+    await db.table('users').insert({ username: 'virk' })
+    await db
+      .insertQuery()
+      .table('skills')
+      .insert([{ name: 'Programming' }, { name: 'Dancing' }, { name: 'Singing' }])
+    await db
+      .insertQuery()
+      .table('skill_user')
+      .insert([
+        { user_id: 1, skill_id: 1 },
+        { user_id: 1, skill_id: 2 },
+        { user_id: 1, skill_id: 2 },
+      ])
+
+    const user = await User.find(1)
+    for (const selected of ['name', 'skills.*']) {
+      const skills = await user!.related('skills').query().distinct(selected).paginate(1, 1)
+
+      assert.lengthOf(skills.all(), 1)
+      assert.equal(skills.total, 2)
+      assert.equal(skills.lastPage, 2)
+    }
+  })
+
   test('disallow paginate during preload', async ({ fs, assert }) => {
     const app = new AppFactory().create(fs.baseUrl, () => {})
     await app.init()

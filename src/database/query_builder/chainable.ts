@@ -28,6 +28,7 @@ export abstract class Chainable extends Macroable implements ChainableContract {
   hasAggregates: boolean = false
   hasGroupBy: boolean = false
   hasUnion: boolean = false
+  hasDistinct: boolean = false
 
   /**
    * Collection where clauses in a 2nd array. Calling `wrapExisting`
@@ -220,6 +221,7 @@ export abstract class Chainable extends Macroable implements ChainableContract {
     query.hasAggregates = this.hasAggregates
     query.hasGroupBy = this.hasGroupBy
     query.hasUnion = this.hasUnion
+    query.hasDistinct = this.hasDistinct
     query.whereStack = this.whereStack.map((collection) => {
       return collection.map((node) => node)
     })
@@ -1637,6 +1639,7 @@ export abstract class Chainable extends Macroable implements ChainableContract {
    * Add distinct clause
    */
   distinct(...columns: any[]): this {
+    this.hasDistinct = true
     this.knexQuery.distinct(...columns.map((column) => this.resolveKey(column)))
     return this
   }
@@ -1645,6 +1648,7 @@ export abstract class Chainable extends Macroable implements ChainableContract {
    * Add distinctOn clause
    */
   distinctOn(...columns: any[]): this {
+    this.hasDistinct = true
     this.knexQuery.distinctOn(...columns.map((column) => this.resolveKey(column)))
     return this
   }
@@ -1786,6 +1790,7 @@ export abstract class Chainable extends Macroable implements ChainableContract {
    * Clear select columns
    */
   clearSelect(): this {
+    this.hasDistinct = false
     this.knexQuery.clearSelect()
     return this
   }
