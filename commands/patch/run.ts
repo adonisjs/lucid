@@ -10,7 +10,6 @@
 import { flags } from '@adonisjs/core/ace'
 import { CommandOptions } from '@adonisjs/core/types/ace'
 import MigrationsBase from '../migration/_base.js'
-import { registerPatchesConnection } from './_connection.js'
 import { MigrationRunner } from '../../src/migration/runner.js'
 
 export default class PatchRun extends MigrationsBase {
@@ -55,13 +54,12 @@ export default class PatchRun extends MigrationsBase {
       return
     }
 
-    const patchesConnectionName = registerPatchesConnection(db, connectionName)
     const migrator = new MigrationRunner(db, this.app, {
       direction: 'up',
-      connectionName: patchesConnectionName,
+      connectionName,
       disableLocks: this.disableLocks,
+      migrations: { paths: ['database/patches'], tableName: 'adonis_patches' },
     })
-    await this.runMigrations(migrator, patchesConnectionName)
-    await db.manager.close(patchesConnectionName, true)
+    await this.runMigrations(migrator, connectionName)
   }
 }

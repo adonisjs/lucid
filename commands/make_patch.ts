@@ -7,7 +7,8 @@
  * file that was distributed with this source code.
  */
 
-import { fsReadAll } from '@poppinss/utils'
+import { basename } from 'node:path'
+import { fsReadAll, isScriptFile } from '@poppinss/utils'
 import { args, BaseCommand } from '@adonisjs/core/ace'
 import stringHelpers from '@adonisjs/core/helpers/string'
 import { CommandOptions } from '@adonisjs/core/types/ace'
@@ -32,9 +33,10 @@ export default class MakePatch extends BaseCommand {
    */
   async run(): Promise<void> {
     const patches = await fsReadAll(this.app.makePath('database/patches'), {
+      filter: isScriptFile,
       ignoreMissingRoot: true,
     })
-    const lastNumber = Math.max(0, ...patches.map((file) => Number.parseInt(file) || 0))
+    const lastNumber = Math.max(0, ...patches.map((file) => Number.parseInt(basename(file)) || 0))
     const prefix = String(lastNumber + 1).padStart(5, '0')
 
     const codemods = await this.createCodemods()
