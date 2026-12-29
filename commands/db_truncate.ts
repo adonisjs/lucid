@@ -110,6 +110,8 @@ export default class DbTruncate extends BaseCommand {
     await this.performTruncate(connection, schemas, [
       migrationsTableName,
       migrationsVersionsTableName,
+      'adonis_patches',
+      'adonis_patches_versions',
     ])
   }
 

@@ -98,6 +98,8 @@ export default class SchemaGenerate extends BaseCommand {
       excludeTables: [
         migrationsTableName,
         migrationsVersionsTableName,
+        'adonis_patches',
+        'adonis_patches_versions',
         ...(managerConnection.config.schemaGeneration?.excludeTables ?? []),
       ],
       outputPath: isAbsolute(outputPath) ? outputPath : this.app.makePath(outputPath),
